@@ -131,20 +131,85 @@
     return parts.join(" | ") || "None detected on page";
   }
 
+  // function scrapeJob() {
+  //   const { title, company } = extractTitleAndCompany();
+  //   const bodyText = cleanText(document.body.innerText || "");
+
+  //   const expMatch = bodyText.match(/Experience\s*:?\s*([^\n]{2,60})/i);
+  //   const deadMatch = bodyText.match(/(?:Application\s+)?Deadline\s*:?\s*([^\n]{2,40})/i);
+
+  //   const experience = expMatch ? cleanText(expMatch[1]) : "See description";
+  //   const deadline = deadMatch ? cleanText(deadMatch[1]) : "Not listed";
+
+  //   const mainContainer =
+  //     document.querySelector(".job-details, .job-description, #job-description, main, article") ||
+  //     document.body;
+  //   const description = cleanText(mainContainer.innerText).slice(0, 12000);
+
+  //   const url = window.location.href;
+  //   const jobId = extractJobId(url);
+
+  //   return {
+  //     jobId,
+  //     dateApplied: new Date().toLocaleString(),
+  //     title: title.slice(0, 200),
+  //     company: company.slice(0, 150),
+  //     experience: experience.slice(0, 150),
+  //     deadline: deadline.slice(0, 100),
+  //     description,
+  //     employerMessage: extractEmployerMessage(),
+  //     url,
+  //     status: "Applied"
+  //   };
+  // }
+
+  function extractSection(text, startLabel, endLabels) {
+    const startRegex = new RegExp(startLabel, "i");
+    const startMatch = text.search(startRegex);
+    if (startMatch === -1) return "";
+    let sub = text.slice(startMatch);
+    sub = sub.replace(startRegex, "").trim();
+
+    let minEnd = sub.length;
+    for (const end of endLabels) {
+      const idx = sub.search(new RegExp(end, "i"));
+      if (idx > 0 && idx < minEnd) minEnd = idx;
+    }
+    return cleanText(sub.slice(0, minEnd));
+  }
+
   function scrapeJob() {
     const { title, company } = extractTitleAndCompany();
     const bodyText = cleanText(document.body.innerText || "");
 
-    const expMatch = bodyText.match(/Experience\s*:?\s*([^\n]{2,60})/i);
-    const deadMatch = bodyText.match(/(?:Application\s+)?Deadline\s*:?\s*([^\n]{2,40})/i);
+    const getField = (regex, fallback = "") => {
+      const m = bodyText.match(regex);
+      return m ? cleanText(m[1]) : fallback;
+    };
 
-    const experience = expMatch ? cleanText(expMatch[1]) : "See description";
-    const deadline = deadMatch ? cleanText(deadMatch[1]) : "Not listed";
+    const vacancy = getField(/Vacancy\s*:?\s*([^\n]{1,20})/i);
+    const age = getField(/Age\s*:?\s*([^\n]{2,40})/i);
+    const location = getField(/(?:Job\s+)?Location\s*:?\s*([^\n]{2,80})/i);
+    const salary = getField(/Salary\s*:?\s*([^\n]{2,60})/i);
+    const publishedDate = getField(/Published\s*:?\s*([^\n]{2,40})/i);
+    const deadline = getField(/(?:Application\s+)?Deadline\s*:?\s*([^\n]{2,40})/i);
+    const education = getField(/Education\s*\n+([^\n]{2,120})/i);
+    const workplace = getField(/Workplace\s*\n+([^\n]{2,60})/i);
+    const employmentStatus = getField(/Employment\s+Status\s*\n+([^\n]{2,60})/i);
 
-    const mainContainer =
-      document.querySelector(".job-details, .job-description, #job-description, main, article") ||
-      document.body;
-    const description = cleanText(mainContainer.innerText).slice(0, 12000);
+    const context = extractSection(bodyText, "Responsibilities\\s*&\\s*Context", [
+      "Key responsibilities", "Skills & Expertise", "Workplace"
+    ]).slice(0, 1500);
+
+    const responsibilities = extractSection(bodyText, "Key\\s+responsibilities", [
+      "Skills & Expertise", "Other Relevant Skills", "Workplace"
+    ]).slice(0, 3000);
+
+    const skills = extractSection(bodyText, "Skills\\s*&\\s*Expertise", [
+      "Workplace", "Employment Status", "Job Location", "Read Before Apply"
+    ]).replace(/\n+/g, ", ").slice(0, 800);
+
+    const experience = getField(/Experience\s*:?\s*([^\n]{2,80})/i, "See description");
 
     const url = window.location.href;
     const jobId = extractJobId(url);
@@ -154,9 +219,19 @@
       dateApplied: new Date().toLocaleString(),
       title: title.slice(0, 200),
       company: company.slice(0, 150),
-      experience: experience.slice(0, 150),
-      deadline: deadline.slice(0, 100),
-      description,
+      vacancy,
+      age,
+      location,
+      salary,
+      publishedDate,
+      deadline,
+      education,
+      experience,
+      workplace,
+      employmentStatus,
+      context,
+      responsibilities,
+      skills,
       employerMessage: extractEmployerMessage(),
       url,
       status: "Applied"
