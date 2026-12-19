@@ -40,8 +40,12 @@
       .trim();
   }
 
+  function isJobCount(text) {
+    return /^\d+\s*\+?\s*jobs?$/i.test(text.trim());
+  }
+
   function isNoise(text) {
-    const t = text.toLowerCase();
+    const t = text.toLowerCase().trim();
     return [
       "our valuable partners",
       "company profile",
@@ -49,7 +53,9 @@
       "see details",
       "view company insight",
       "bdjobs pro",
-      "follow"
+      "follow",
+      "already applied",
+      "apply now"
     ].some((bad) => t === bad || t.startsWith(bad));
   }
 
@@ -62,56 +68,73 @@
   }
 
   function extractTitleAndCompany() {
-    const candidates = [...document.querySelectorAll("h1, h2, h3, a, div, span")]
-      .filter((el) => {
-        const rect = el.getBoundingClientRect();
-        if (rect.width === 0 || rect.height === 0 || rect.height > 90) return false;
-        const txt = cleanText(el.innerText);
-        return txt.length >= 4 && txt.length <= 140 && !isNoise(txt);
-      });
-
-    // Prefer the main job heading near the top-left/center of the listing
     const h1 = document.querySelector("h1");
-    let title = h1 && !isNoise(cleanText(h1.innerText)) ? cleanText(h1.innerText) : "";
-
-    if (!title) {
-      const heading = candidates.find((el) => /^H[12]$/.test(el.tagName));
-      title = heading ? cleanText(heading.innerText) : "";
+    let rawTitle = "";
+    if (h1) {
+      const t = cleanText(h1.innerText);
+      if (t && !isNoise(t) && !isJobCount(t)) rawTitle = t;
     }
-    if (!title) {
-      title = document.title.replace(/[-|]\s*bdjobs.*$/i, "").trim() || "Untitled Job";
+    if (!rawTitle) {
+      rawTitle = document.title.replace(/[-|]\s*bdjobs.*$/i, "").trim() || "Untitled Job";
     }
 
-    // Look for company name right below/near the title
+    let title = rawTitle;
     let company = "";
-    const companySelectors = [
-      ".company-name",
-      ".cname",
-      "[class*='company-name']",
-      "[class*='comp-name']",
-      "a[href*='company']"
-    ];
-    for (const sel of companySelectors) {
-      const el = document.querySelector(sel);
-      if (el) {
-        const txt = cleanText(el.innerText);
-        if (txt && txt.length >= 2 && txt.length <= 120 && !isNoise(txt)) {
-          company = txt;
-          break;
+
+    // Split combined strings like "Title : Company |" or "Title | Company"
+    const parts = rawTitle
+      .split(/\s*(?:\||:|\s+-\s+|–|—)\s*/)
+      .map((s) => s.replace(/\|+$/g, "").trim())
+      .filter((s) => s && !isJobCount(s) && !isNoise(s));
+
+    if (parts.length >= 2) {
+      title = parts[0];
+      company = parts[1];
+    }
+
+    if (!company) {
+      const companySelectors = [
+        ".company-name",
+        ".cname",
+        "[class*='company-name']",
+        "[class*='comp-name']",
+        "[class*='company'] a",
+        "a[href*='company']"
+      ];
+
+      for (const sel of companySelectors) {
+        for (const el of document.querySelectorAll(sel)) {
+          const txt = cleanText(el.innerText);
+          if (
+            txt &&
+            txt.length >= 2 &&
+            txt.length <= 120 &&
+            !isNoise(txt) &&
+            !isJobCount(txt) &&
+            !/vacancy|followers?|jobs?$/i.test(txt)
+          ) {
+            company = txt;
+            break;
+          }
         }
+        if (company) break;
       }
     }
 
     if (!company && h1) {
-      const parent = h1.parentElement;
-      const next = parent && parent.nextElementSibling;
-      const nearText = next ? cleanText(next.innerText) : "";
-      if (nearText && nearText.length <= 100 && !isNoise(nearText)) {
-        company = nearText.split("\n")[0];
+      const block = cleanText(h1.parentElement?.innerText || "");
+      const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+      const h1Idx = lines.findIndex((l) => cleanText(l) === cleanText(h1.innerText));
+      const nextLine = h1Idx >= 0 ? lines[h1Idx + 1] : "";
+      if (nextLine && nextLine.length <= 100 && !isNoise(nextLine) && !isJobCount(nextLine)) {
+        company = nextLine;
       }
     }
 
-    return { title, company: company || "Unknown Company" };
+    return {
+      title: title.replace(/\|+$/g, "").trim(),
+      company: (company || "Unknown Company").replace(/\|+$/g, "").trim()
+    };
   }
 
   function extractEmployerMessage() {
@@ -122,7 +145,7 @@
 
     const lines = bodyText.split("\n").map((l) => l.trim()).filter(Boolean);
     const hit = lines.find((l) =>
-      /applied successfully|thank you for applying|application received|shortlist|send your cv|interview/i.test(l)
+      /applied successfully|thank you for applying|application received|shortlist|send your cv|interview|video cv/i.test(l)
     );
 
     const parts = [];
@@ -130,38 +153,6 @@
     if (hit) parts.push(`Message: ${hit.slice(0, 500)}`);
     return parts.join(" | ") || "None detected on page";
   }
-
-  // function scrapeJob() {
-  //   const { title, company } = extractTitleAndCompany();
-  //   const bodyText = cleanText(document.body.innerText || "");
-
-  //   const expMatch = bodyText.match(/Experience\s*:?\s*([^\n]{2,60})/i);
-  //   const deadMatch = bodyText.match(/(?:Application\s+)?Deadline\s*:?\s*([^\n]{2,40})/i);
-
-  //   const experience = expMatch ? cleanText(expMatch[1]) : "See description";
-  //   const deadline = deadMatch ? cleanText(deadMatch[1]) : "Not listed";
-
-  //   const mainContainer =
-  //     document.querySelector(".job-details, .job-description, #job-description, main, article") ||
-  //     document.body;
-  //   const description = cleanText(mainContainer.innerText).slice(0, 12000);
-
-  //   const url = window.location.href;
-  //   const jobId = extractJobId(url);
-
-  //   return {
-  //     jobId,
-  //     dateApplied: new Date().toLocaleString(),
-  //     title: title.slice(0, 200),
-  //     company: company.slice(0, 150),
-  //     experience: experience.slice(0, 150),
-  //     deadline: deadline.slice(0, 100),
-  //     description,
-  //     employerMessage: extractEmployerMessage(),
-  //     url,
-  //     status: "Applied"
-  //   };
-  // }
 
   function extractSection(text, startLabel, endLabels) {
     const startRegex = new RegExp(startLabel, "i");
@@ -187,29 +178,41 @@
       return m ? cleanText(m[1]) : fallback;
     };
 
-    const vacancy = getField(/Vacancy\s*:?\s*([^\n]{1,20})/i);
-    const age = getField(/Age\s*:?\s*([^\n]{2,40})/i);
+    const vacancy = getField(/\bVacancy\s*:?\s*(\d{1,4})/i);
+    // Strict word-boundary match so "encouraged" never triggers "Age"
+    const age = getField(
+      /\bAge(?:\s+Requirement)?\s*:?\s*([0-9]{1,2}\s*(?:to|-)\s*[0-9]{1,2}\s*years?)/i
+    );
     const location = getField(/(?:Job\s+)?Location\s*:?\s*([^\n]{2,80})/i);
     const salary = getField(/Salary\s*:?\s*([^\n]{2,60})/i);
     const publishedDate = getField(/Published\s*:?\s*([^\n]{2,40})/i);
     const deadline = getField(/(?:Application\s+)?Deadline\s*:?\s*([^\n]{2,40})/i);
-    const education = getField(/Education\s*\n+([^\n]{2,120})/i);
-    const workplace = getField(/Workplace\s*\n+([^\n]{2,60})/i);
-    const employmentStatus = getField(/Employment\s+Status\s*\n+([^\n]{2,60})/i);
+    const education = getField(/\bEducation\s*\n+([^\n]{2,120})/i);
+    const workplace = getField(/\bWorkplace\s*\n+([^\n]{2,60})/i);
+    const employmentStatus = getField(/\bEmployment\s+Status\s*\n+([^\n]{2,60})/i);
 
     const context = extractSection(bodyText, "Responsibilities\\s*&\\s*Context", [
-      "Key responsibilities", "Skills & Expertise", "Workplace"
+      "Key responsibilities",
+      "Skills & Expertise",
+      "Workplace"
     ]).slice(0, 1500);
 
     const responsibilities = extractSection(bodyText, "Key\\s+responsibilities", [
-      "Skills & Expertise", "Other Relevant Skills", "Workplace"
+      "Skills & Expertise",
+      "Other Relevant Skills",
+      "Workplace"
     ]).slice(0, 3000);
 
     const skills = extractSection(bodyText, "Skills\\s*&\\s*Expertise", [
-      "Workplace", "Employment Status", "Job Location", "Read Before Apply"
-    ]).replace(/\n+/g, ", ").slice(0, 800);
+      "Workplace",
+      "Employment Status",
+      "Job Location",
+      "Read Before Apply"
+    ])
+      .replace(/\n+/g, ", ")
+      .slice(0, 800);
 
-    const experience = getField(/Experience\s*:?\s*([^\n]{2,80})/i, "See description");
+    const experience = getField(/\bExperience\s*:?\s*([^\n]{2,80})/i, "See description");
 
     const url = window.location.href;
     const jobId = extractJobId(url);
@@ -245,7 +248,7 @@
     pillText.textContent = text;
     if (job) {
       cTitle.textContent = `${job.title} — ${job.company}`;
-      cMeta.textContent = `ID: ${job.jobId} | Exp: ${job.experience}`;
+      cMeta.textContent = `ID: ${job.jobId} | Age: ${job.age || "N/A"}`;
       cMsg.textContent = job.employerMessage;
     }
   }
@@ -269,6 +272,7 @@
           isSaving = false;
           return resolve({ skipped: true });
         }
+
         if (!cfg.scriptUrl || !cfg.scriptUrl.startsWith("https://script.google.com/")) {
           updateBadgeUI("error", "Setup Sheet URL", job);
           card.classList.add("bdjt-open");
@@ -277,31 +281,42 @@
         }
 
         pillText.textContent = "Saving...";
+
         try {
-          const res = await fetch(cfg.scriptUrl, {
-            method: "POST",
-            headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: JSON.stringify(job)
+          const result = await new Promise((res) => {
+            chrome.runtime.sendMessage(
+              { action: "SYNC_TO_SHEET", scriptUrl: cfg.scriptUrl, job },
+              (response) => {
+                if (chrome.runtime.lastError) {
+                  res({ ok: false, error: chrome.runtime.lastError.message });
+                } else {
+                  res(response || { ok: false, error: "No response" });
+                }
+              }
+            );
           });
 
-          const result = await res.json();
-          if (["saved", "updated", "duplicate"].includes(result.status)) {
+          if (result.ok) {
             lastSavedSignature = signature;
             chrome.storage.local.set({ lastJob: job });
+
             const label =
               result.status === "updated"
                 ? "✓ Message Updated!"
                 : result.status === "duplicate"
                   ? "✓ Already in Sheet"
                   : "✓ Saved to Sheet!";
+
             updateBadgeUI("saved", label, job);
             resolve({ ok: true, status: result.status });
           } else {
-            updateBadgeUI("error", result.message || "Sheet Error", job);
+            updateBadgeUI("error", result.error || "Sheet Error", job);
+            card.classList.add("bdjt-open");
             resolve({ ok: false });
           }
         } catch (_err) {
-          updateBadgeUI("error", "Sync Failed (Check Access=Anyone)", job);
+          updateBadgeUI("error", "Sync Failed", job);
+          card.classList.add("bdjt-open");
           resolve({ ok: false });
         } finally {
           isSaving = false;
@@ -310,9 +325,9 @@
     });
   }
 
+
   btnSave.addEventListener("click", () => syncToSheet("manual"));
 
-  // Auto-save on Apply click + delayed re-scan for post-apply email/message
   document.addEventListener(
     "click",
     (e) => {
@@ -327,7 +342,6 @@
     true
   );
 
-  // Also auto-save once on job detail pages already marked "Already Applied"
   setTimeout(() => {
     const pageText = (document.body.innerText || "").toLowerCase();
     if (/\/details\/\d+/i.test(window.location.pathname) && pageText.includes("already applied")) {
