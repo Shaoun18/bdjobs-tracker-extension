@@ -84,7 +84,7 @@ To configure colored status chips:
 
 ### 3. Install the Chrome Extension
 
-1. Download `job-auto-tracker-multi-site.zip` from the GitHub Releases section.
+1. Download `bdjobs-tracker-extension.zip` from the GitHub Releases section.
 2. Extract the ZIP archive into a local folder.
 3. Open Google Chrome and navigate to:
 
@@ -233,7 +233,7 @@ Download the latest extension package from the GitHub Releases section.
 
 **Latest Version:** v1.1.0
 
-**Package:** `job-auto-tracker-multi-site.zip`
+**Package:** `bdjobs-tracker-extension.zip`
 
 ## Version History
 
@@ -245,3 +245,12 @@ Download the latest extension package from the GitHub Releases section.
 ## License
 
 See the repository's LICENSE file for licensing information.
+
+---
+
+## Recent Fixes (v1.1.0 - December 20, 2026)
+
+- **Expected Salary Gate:** Clicking **Apply Now** only caches the job details locally. The row is saved to your Google Sheet **only after** entering your Expected Salary and submitting the final **Apply** button.
+- **Not Eligible Protection:** Pages showing *"Not eligible for this job"* are automatically skipped and never stored in your sheet.
+- **No More "Apply Online" Duplicates:** Extracts numeric Job IDs from `/apply-online/<id>` URLs and merges them with the cached job details.
+- See `changelog.md` for full release notes and `License.txt` for MIT licensing details.

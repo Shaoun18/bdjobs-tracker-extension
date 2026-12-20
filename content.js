@@ -6,8 +6,8 @@
   container.innerHTML = `
     <div id="bdjt-card">
       <p class="bdjt-card-title" id="bdjt-c-title">No job saved yet</p>
-      <p class="bdjt-card-meta" id="bdjt-c-meta">Auto-saves when you click Apply</p>
-      <div class="bdjt-card-msg" id="bdjt-c-msg">Waiting for job capture...</div>
+      <p class="bdjt-card-meta" id="bdjt-c-meta">Auto-saves only after final Apply</p>
+      <div class="bdjt-card-msg" id="bdjt-c-msg">Waiting for completed application...</div>
       <div class="bdjt-card-actions">
         <button class="bdjt-btn bdjt-btn-primary" id="bdjt-c-save">Save Now</button>
         <button class="bdjt-btn" id="bdjt-c-close">Close</button>
@@ -32,7 +32,6 @@
   pill.addEventListener("click", () => card.classList.toggle("bdjt-open"));
   btnClose.addEventListener("click", () => card.classList.remove("bdjt-open"));
 
-
   function detectPortal() {
     const h = window.location.hostname.toLowerCase();
     if (h.includes("bdjobs.com")) return "BDJobs";
@@ -44,12 +43,6 @@
     if (h.includes("thecvguy.net")) return "The CV Guy";
     if (h.includes("nextjobz.com.bd")) return "NextJobz";
     return h;
-  }
-
-  function isApplyTrigger(label) {
-    const s = (label || "").trim().toLowerCase();
-    if (!s || s.includes("already applied") || s.includes("sign in") || s.includes("login")) return false;
-    return /\b(apply|apply now|quick apply|submit application|send application|apply via|register now)\b/i.test(s);
   }
 
   function cleanText(text) {
@@ -75,13 +68,46 @@
       "bdjobs pro",
       "follow",
       "already applied",
-      "apply now"
+      "apply now",
+      "apply online"
     ].some((bad) => t === bad || t.startsWith(bad));
+  }
+
+  function isNotEligiblePage() {
+    const bodyText = (document.body.innerText || "").toLowerCase();
+    return (
+      bodyText.includes("not eligible for this job") ||
+      bodyText.includes("you are not eligible") ||
+      bodyText.includes("you can apply for this job only after completing all the mandatory fields")
+    );
+  }
+
+  function isApplyOnlinePage() {
+    return /\/apply-online\//i.test(window.location.pathname) || /\/apply-online\//i.test(window.location.href);
+  }
+
+  function getExpectedSalaryInput() {
+    // Check explicit salary inputs commonly used by BDJobs apply-online form
+    const direct = document.querySelector(
+      'input[name*="salary" i], input[id*="salary" i], input[placeholder*="50000" i], input[placeholder*="salary" i]'
+    );
+    if (direct) return direct;
+
+    // Fallback: look near any label/text containing "Expected Salary"
+    const labels = Array.from(document.querySelectorAll("label, p, div, span"));
+    for (const el of labels) {
+      if (/your expected salary/i.test(el.textContent || "") && el.textContent.length < 80) {
+        const input = el.parentElement?.querySelector("input");
+        if (input) return input;
+      }
+    }
+    return null;
   }
 
   function extractJobId(url) {
     const match =
       url.match(/\/details\/(\d+)/i) ||
+      url.match(/\/apply-online\/(\d+)/i) ||
       url.match(/jobid=(\d+)/i) ||
       url.match(/\/jobs\/(\d+)/i);
     return match ? match[1] : url;
@@ -101,7 +127,6 @@
     let title = rawTitle;
     let company = "";
 
-    // Split combined strings like "Title : Company |" or "Title | Company"
     const parts = rawTitle
       .split(/\s*(?:\||:|\s+-\s+|–|—)\s*/)
       .map((s) => s.replace(/\|+$/g, "").trim())
@@ -199,7 +224,6 @@
     };
 
     const vacancy = getField(/\bVacancy\s*:?\s*(\d{1,4})/i);
-    // Strict word-boundary match so "encouraged" never triggers "Age"
     const age = getField(
       /\bAge(?:\s+Requirement)?\s*:?\s*([0-9]{1,2}\s*(?:to|-)\s*[0-9]{1,2}\s*years?)/i
     );
@@ -275,12 +299,39 @@
     }
   }
 
+  function cachePendingJob(job) {
+    chrome.storage.local.set({ pendingJob: job });
+  }
+
+  function clearPendingJob() {
+    chrome.storage.local.remove("pendingJob");
+  }
+
   let isSaving = false;
   let lastSavedSignature = "";
 
-  async function syncToSheet(triggerSource = "manual") {
+  async function syncToSheet(triggerSource = "manual", overrideJob = null) {
     if (isSaving) return { ok: false, busy: true };
-    const job = scrapeJob();
+
+    // HARD BLOCK #1: Never auto-save on "Not eligible for this job" pages
+    if (triggerSource !== "manual" && isNotEligiblePage()) {
+      clearPendingJob();
+      updateBadgeUI("error", "Not Eligible (Skipped)");
+      return { ok: false, skipped: "not_eligible" };
+    }
+
+    const job = overrideJob || scrapeJob();
+
+    // HARD BLOCK #2: Never auto-save placeholder "Apply Online" / "Unknown Company" rows
+    if (
+      triggerSource !== "manual" &&
+      job.title.toLowerCase() === "apply online" &&
+      job.company.toLowerCase() === "unknown company"
+    ) {
+      updateBadgeUI("ready", "Waiting for final Apply...");
+      return { ok: false, skipped: "apply_online_placeholder" };
+    }
+
     const signature = `${job.jobId}::${job.employerMessage}`;
 
     if (triggerSource !== "manual" && signature === lastSavedSignature) {
@@ -320,6 +371,7 @@
 
           if (result.ok) {
             lastSavedSignature = signature;
+            clearPendingJob();
             chrome.storage.local.set({ lastJob: job });
 
             const label =
@@ -347,24 +399,87 @@
     });
   }
 
-
   btnSave.addEventListener("click", () => syncToSheet("manual"));
+
+  // Check immediately if landed on "Not eligible for this job"
+  if (isNotEligiblePage()) {
+    clearPendingJob();
+    updateBadgeUI("error", "Not Eligible (Skipped)");
+  }
 
   document.addEventListener(
     "click",
     (e) => {
       const target = e.target.closest("button, a, input[type='submit']");
       if (!target) return;
+
+      // Ignore disabled buttons
+      if (target.disabled || target.getAttribute("aria-disabled") === "true") return;
+
       const label = (target.innerText || target.value || "").trim().toLowerCase();
-      if (label.includes("apply") && !label.includes("already applied")) {
-        syncToSheet("apply");
-        setTimeout(() => syncToSheet("apply"), 2500);
+      if (!label.includes("apply") || label.includes("already applied")) return;
+
+      // Case A: User is on the job details page and clicks "Apply Now"
+      // ONLY cache the job details as pending — DO NOT save to Sheet yet!
+      if (!isApplyOnlinePage() && label.includes("apply now")) {
+        const job = scrapeJob();
+        if (job.title.toLowerCase() !== "apply online") {
+          cachePendingJob(job);
+          updateBadgeUI("ready", "Pending Salary & Final Apply", job);
+        }
+        return;
+      }
+
+      // Case B: User is on the apply-online / salary form page
+      if (isApplyOnlinePage() || getExpectedSalaryInput()) {
+        const salaryInput = getExpectedSalaryInput();
+        if (salaryInput && !salaryInput.value.trim()) {
+          updateBadgeUI("error", "Enter Expected Salary first");
+          return;
+        }
+
+        const currentJobId = extractJobId(window.location.href);
+        const expectedSalary = salaryInput ? salaryInput.value.trim() : "";
+
+        chrome.storage.local.get(["pendingJob"], (res) => {
+          const pending = res.pendingJob;
+          let finalJob = scrapeJob();
+
+          // Merge full details from the cached job details page if IDs match
+          if (pending && String(pending.jobId) === String(currentJobId)) {
+            finalJob = {
+              ...pending,
+              dateApplied: new Date().toLocaleString(),
+              employerMessage: expectedSalary
+                ? `Expected Salary: ${expectedSalary} | ${pending.employerMessage}`
+                : pending.employerMessage
+            };
+          } else if (expectedSalary) {
+            finalJob.employerMessage = `Expected Salary: ${expectedSalary} | ${finalJob.employerMessage}`;
+          }
+
+          // Wait slightly to ensure BDJobs didn't block the submission
+          setTimeout(() => {
+            if (isNotEligiblePage()) {
+              clearPendingJob();
+              updateBadgeUI("error", "Not Eligible (Skipped)");
+              return;
+            }
+            syncToSheet("apply", finalJob);
+          }, 1200);
+        });
       }
     },
     true
   );
 
+  // Fallback: only auto-save on job details page if page explicitly says "already applied" AND is eligible
   setTimeout(() => {
+    if (isNotEligiblePage()) {
+      clearPendingJob();
+      updateBadgeUI("error", "Not Eligible (Skipped)");
+      return;
+    }
     const pageText = (document.body.innerText || "").toLowerCase();
     if (/\/details\/\d+/i.test(window.location.pathname) && pageText.includes("already applied")) {
       syncToSheet("apply");
