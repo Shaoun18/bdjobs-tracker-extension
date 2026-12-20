@@ -32,6 +32,26 @@
   pill.addEventListener("click", () => card.classList.toggle("bdjt-open"));
   btnClose.addEventListener("click", () => card.classList.remove("bdjt-open"));
 
+
+  function detectPortal() {
+    const h = window.location.hostname.toLowerCase();
+    if (h.includes("bdjobs.com")) return "BDJobs";
+    if (h.includes("roadtocareer.net")) return "Road to Career";
+    if (h.includes("skill.jobs")) return "Skill.jobs";
+    if (h.includes("atb-jobs.com")) return "ATB Jobs";
+    if (h.includes("careerjet.com.bd")) return "Careerjet BD";
+    if (h.includes("joblagbe.online")) return "JobLagbe";
+    if (h.includes("thecvguy.net")) return "The CV Guy";
+    if (h.includes("nextjobz.com.bd")) return "NextJobz";
+    return h;
+  }
+
+  function isApplyTrigger(label) {
+    const s = (label || "").trim().toLowerCase();
+    if (!s || s.includes("already applied") || s.includes("sign in") || s.includes("login")) return false;
+    return /\b(apply|apply now|quick apply|submit application|send application|apply via|register now)\b/i.test(s);
+  }
+
   function cleanText(text) {
     return (text || "")
       .replace(/\s+\n/g, "\n")
@@ -215,7 +235,9 @@
     const experience = getField(/\bExperience\s*:?\s*([^\n]{2,80})/i, "See description");
 
     const url = window.location.href;
-    const jobId = extractJobId(url);
+    const portal = detectPortal();
+    const rawId = extractJobId(url);
+    const jobId = portal === "BDJobs" ? rawId : `${portal}:${rawId}`;
 
     return {
       jobId,
